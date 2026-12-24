@@ -1,0 +1,57 @@
+diff --git a/sound/usb/endpoint.c b/sound/usb/endpoint.c
+index 02f0049..e004b66 100644
+--- a/sound/usb/endpoint.c
++++ b/sound/usb/endpoint.c
+@@ -1770,6 +1770,7 @@ static void snd_usb_handle_sync_urb(struct snd_usb_endpoint *ep,
+ 				    const struct urb *urb)
+ {
+ 	int shift;
++	bool detected = false;
+ 	unsigned int f;
+ 	unsigned long flags;
+ 
+@@ -1906,6 +1907,7 @@ static void snd_usb_handle_sync_urb(struct snd_usb_endpoint *ep,
+ 			shift--;
+ 		}
+ 		ep->freqshift = shift;
++		detected = true;
+ 	} else if (ep->freqshift >= 0)
+ 		f <<= ep->freqshift;
+ 	else
+@@ -1918,13 +1920,17 @@ static void snd_usb_handle_sync_urb(struct snd_usb_endpoint *ep,
+ 		 * Feedback deviates from nominal far beyond what real
+ 		 * clock differences can explain.  This firmware can get
+ 		 * stuck at nominal+1 sample per frame, causing audible
+-		 * pops.  Trust the nominal rate instead.
++		 * pops.  Keep the last accepted rate (nominal until one is
++		 * accepted) instead.
+ 		 */
+ 		dev_warn_ratelimited(&ep->chip->dev->dev,
+ 				     "EP 0x%x: ignoring implausible feedback 0x%x.%04x (nominal 0x%x.%04x)\n",
+ 				     ep->ep_num, f >> 16, f & 0xffff,
+ 				     ep->freqn >> 16, ep->freqn & 0xffff);
+-		f = ep->freqn;
++		f = ep->freqm;
++		/* the format was guessed from this bogus value: guess again from the next one */
++		if (detected)
++			ep->freqshift = INT_MIN;
+ 	}
+ 
+ 	if (likely(f >= ep->freqn - ep->freqn / 8 && f <= ep->freqmax)) {
+diff --git a/sound/usb/quirks.c b/sound/usb/quirks.c
+index 0b325ea..8504841 100644
+--- a/sound/usb/quirks.c
++++ b/sound/usb/quirks.c
+@@ -2210,9 +2210,10 @@ void snd_usb_endpoint_start_quirk(struct snd_usb_endpoint *ep)
+ 	 * Mayflower ARC AMP DAC (MAG Technology USB front-end): the
+ 	 * feedback can get stuck at nominal+1 sample per frame, causing
+ 	 * pops every 1-2 sec until stream restart.  Snap implausible
+-	 * feedback to nominal.
++	 * feedback to the last accepted rate.
+ 	 */
+-	if (ep->chip->usb_id == USB_ID(0x0493, 0x4170) &&
++	if ((ep->chip->usb_id == USB_ID(0x0493, 0x4170) ||
++	     ep->chip->usb_id == USB_ID(0x152a, 0x8750)) && /* Topping D90 III: bogus feedback after each HID write */
+ 	    ep->type == SND_USB_ENDPOINT_TYPE_SYNC)
+ 		ep->snap_fb_quirk = 1;
+ }
