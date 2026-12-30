@@ -38,4 +38,5 @@ Build check without root: `make -C /usr/lib/modules/$(uname -r)/build M=$PWD LLV
   Decode with `pcapfb.py <pcap> <devnum>`.
 - `wintest.ps1` and `mac_tone_test.py`: a tone plus 20 HID re-sends of `91 05 = 1`, on Windows and macOS.
 
-Upstream report to the Linux sound maintainers: not sent yet.
+Sent upstream 2026-12-29 as a 3-patch series (b4, kernel.org web endpoint): https://lore.kernel.org/all/20261229-d90-feedback-v1-0-5733c06a71b6@gmail.com/
+The kernel tree with the series is the d90-feedback branch in linux/ (b4-managed, now at v2 prep).
