@@ -48,7 +48,7 @@ Build check without root: `make -C /usr/lib/modules/$(uname -r)/build M=$PWD LLV
 - `wintest.ps1` and `mac_tone_test.py`: a tone plus 20 HID re-sends of `91 05 = 1`, on Windows and macOS.
 
 Sent upstream 2026-12-29 as a 3-patch series (b4, kernel.org web endpoint): https://lore.kernel.org/all/20261229-d90-feedback-v1-0-5733c06a71b6@gmail.com/
-v2 sent 2027-01-01 (range check before the snap, keep the last accepted rate): https://lore.kernel.org/all/20270101-d90-feedback-v2-0-5a1b760113b1@gmail.com/
+v2 sent 2027-01-01 (range check before the snap, keep the last accepted rate): https://lore.kernel.org/all/20270101-d90-feedback-v2-0-72a424a36c8a@gmail.com/
 
 ## License
 GPL-2.0, like the kernel code in `dkms/` it carries: see `COPYING`.
