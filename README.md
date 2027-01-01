@@ -1,5 +1,10 @@
 # snd-usb-audio fix for the Topping D90 III Discrete (152a:8750)
 
+If your D90 III clicks or crackles on Linux whenever its PEQ changes (from
+[topping-peq-linux](https://github.com/vbabiy/topping-peq-linux) or anything else that writes to its HID
+interface), this is why, and this is the fix. It is on its way upstream; until it lands, the DKMS package below
+replaces `snd-usb-audio` on 7.4 kernels.
+
 ## Problem
 After every HID write (the PEQ control on interrupt OUT ep 0x02), the D90 (fw 0.57) holds the write for ~12 ms. It then
 returns a few bogus values on its async feedback endpoint (ep 0x81): the integer part is zero (`0x0000d15b`,
@@ -12,10 +17,14 @@ audio packets stayed at 5/6 samples through every bogus value.
 
 ## Fix (`d90-feedback.patch`, against Linux v7.4 `sound/usb`)
 - Add 152a:8750 to the existing `snap_fb_quirk` (from 7.4-rc1, Mayflower ARC AMP 0493:4170).
-- Snap implausible feedback to `ep->freqm`, the last accepted value, not `ep->freqn` (nominal). Nominal drifted
-  during long drags and left the odd click.
-- If the very first feedback of a stream is bogus, guess the format again from the next value; otherwise the wrong
-  shift sticks and every good value gets snapped.
+- On implausible feedback keep `ep->freqm`, the last accepted value, instead of snapping to `ep->freqn` (nominal).
+  Nominal drifted during long drags and left the odd click.
+- Run the existing out-of-range check (which resets the format shift) before the quirk. Otherwise a bogus first
+  value can leave a wrong shift in place for the whole stream. `test/fbsim.py` models the handler and checks this
+  against random bursts of bogus values (`python3 test/fbsim.py`).
+
+At 192 kHz the DAC itself still makes a faint static while a band is being dragged: the USB stream is steady then
+(checked with usbmon), so that comes from the DAC applying new coefficients, not from the driver.
 
 ## Install (DKMS)
 ```
@@ -40,4 +49,6 @@ Build check without root: `make -C /usr/lib/modules/$(uname -r)/build M=$PWD LLV
 
 Sent upstream 2026-12-29 as a 3-patch series (b4, kernel.org web endpoint): https://lore.kernel.org/all/20261229-d90-feedback-v1-0-5733c06a71b6@gmail.com/
 v2 sent 2027-01-01 (range check before the snap, keep the last accepted rate): https://lore.kernel.org/all/20270101-d90-feedback-v2-0-5a1b760113b1@gmail.com/
-The kernel tree with the series is the d90-feedback branch in linux/ (b4-managed, now at v2 prep).
+
+## License
+GPL-2.0, like the kernel code in `dkms/` it carries: see `COPYING`.

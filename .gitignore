@@ -5,3 +5,4 @@ linux/
 .*.cmd
 Module.symvers
 modules.order
+upstream/
