@@ -1401,6 +1401,7 @@ int snd_usb_endpoint_set_params(struct snd_usb_audio *chip,
 	/* calculate the frequency in 16.16 format */
 	ep->freqm = ep->freqn;
 	ep->freqshift = INT_MIN;
+	ep->fb_rejects = 0;
 
 	ep->phase = 0;
 
@@ -1879,6 +1880,7 @@ static void snd_usb_handle_sync_urb(struct snd_usb_endpoint *ep,
 	if (f == 0)
 		return;
 
+	shift = ep->freqshift;
 	if (unlikely(sender->tenor_fb_quirk)) {
 		/*
 		 * Devices based on Tenor 8802 chipsets (TEAC UD-H01
@@ -1905,20 +1907,11 @@ static void snd_usb_handle_sync_urb(struct snd_usb_endpoint *ep,
 			f >>= 1;
 			shift--;
 		}
-		ep->freqshift = shift;
+		/* kept below only if the value is accepted */
 	} else if (ep->freqshift >= 0)
 		f <<= ep->freqshift;
 	else
 		f >>= -ep->freqshift;
-
-	if (unlikely(f < ep->freqn - ep->freqn / 8 || f > ep->freqmax)) {
-		/*
-		 * Out of range; maybe the shift value is wrong.
-		 * Reset it so that we autodetect again the next time.
-		 */
-		ep->freqshift = INT_MIN;
-		return;
-	}
 
 	if (unlikely(sender->snap_fb_quirk) &&
 	    (f < ep->freqn - ep->freqn / 128 ||
@@ -1934,14 +1927,33 @@ static void snd_usb_handle_sync_urb(struct snd_usb_endpoint *ep,
 				     "EP 0x%x: ignoring implausible feedback 0x%x.%04x (nominal 0x%x.%04x)\n",
 				     ep->ep_num, f >> 16, f & 0xffff,
 				     ep->freqn >> 16, ep->freqn & 0xffff);
+		/*
+		 * Bursts of implausible values are short.  A long run of
+		 * them means the format was detected from a bogus value:
+		 * detect it again.
+		 */
+		if (++ep->fb_rejects >= 256) {
+			ep->fb_rejects = 0;
+			ep->freqshift = INT_MIN;
+		}
 		return;
 	}
 
-	/*
-	 * The frequency looks valid: set it.
-	 * This value is referred to in prepare_playback_urb().
-	 */
-	guard(spinlock_irqsave)(&ep->lock);
-	ep->freqm = f;
+	if (likely(f >= ep->freqn - ep->freqn / 8 && f <= ep->freqmax)) {
+		/*
+		 * If the frequency looks valid, set it.
+		 * This value is referred to in prepare_playback_urb().
+		 */
+		ep->fb_rejects = 0;
+		ep->freqshift = shift;
+		guard(spinlock_irqsave)(&ep->lock);
+		ep->freqm = f;
+	} else {
+		/*
+		 * Out of range; maybe the shift value is wrong.
+		 * Reset it so that we autodetect again the next time.
+		 */
+		ep->freqshift = INT_MIN;
+	}
 }
 

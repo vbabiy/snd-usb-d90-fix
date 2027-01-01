@@ -1,0 +1,99 @@
+diff --git a/sound/usb/card.h b/sound/usb/card.h
+index f956bcf00..7a851190a 100644
+--- a/sound/usb/card.h
++++ b/sound/usb/card.h
+@@ -112,6 +112,7 @@ struct snd_usb_endpoint {
+ 	unsigned int freqn;		/* nominal sampling rate in fs/fps in Q16.16 format */
+ 	unsigned int freqm;		/* momentary sampling rate in fs/fps in Q16.16 format */
+ 	int	   freqshift;		/* how much to shift the feedback value to get Q16.16 */
++	unsigned int fb_rejects;	/* feedback values snap_fb_quirk ignored in a row */
+ 	unsigned int freqmax;		/* maximum sampling rate, used for buffer management */
+ 	unsigned int phase;		/* phase accumulator */
+ 	unsigned int maxpacksize;	/* max packet size in bytes */
+diff --git a/sound/usb/endpoint.c b/sound/usb/endpoint.c
+index 02f0049ca..3e958710c 100644
+--- a/sound/usb/endpoint.c
++++ b/sound/usb/endpoint.c
+@@ -1401,6 +1401,7 @@ int snd_usb_endpoint_set_params(struct snd_usb_audio *chip,
+ 	/* calculate the frequency in 16.16 format */
+ 	ep->freqm = ep->freqn;
+ 	ep->freqshift = INT_MIN;
++	ep->fb_rejects = 0;
+ 
+ 	ep->phase = 0;
+ 
+@@ -1879,6 +1880,7 @@ static void snd_usb_handle_sync_urb(struct snd_usb_endpoint *ep,
+ 	if (f == 0)
+ 		return;
+ 
++	shift = ep->freqshift;
+ 	if (unlikely(sender->tenor_fb_quirk)) {
+ 		/*
+ 		 * Devices based on Tenor 8802 chipsets (TEAC UD-H01
+@@ -1905,7 +1907,7 @@ static void snd_usb_handle_sync_urb(struct snd_usb_endpoint *ep,
+ 			f >>= 1;
+ 			shift--;
+ 		}
+-		ep->freqshift = shift;
++		/* kept below only if the value is accepted */
+ 	} else if (ep->freqshift >= 0)
+ 		f <<= ep->freqshift;
+ 	else
+@@ -1918,13 +1920,23 @@ static void snd_usb_handle_sync_urb(struct snd_usb_endpoint *ep,
+ 		 * Feedback deviates from nominal far beyond what real
+ 		 * clock differences can explain.  This firmware can get
+ 		 * stuck at nominal+1 sample per frame, causing audible
+-		 * pops.  Trust the nominal rate instead.
++		 * pops.  Ignore the value and keep the last accepted rate
++		 * (nominal until one is accepted).
+ 		 */
+ 		dev_warn_ratelimited(&ep->chip->dev->dev,
+ 				     "EP 0x%x: ignoring implausible feedback 0x%x.%04x (nominal 0x%x.%04x)\n",
+ 				     ep->ep_num, f >> 16, f & 0xffff,
+ 				     ep->freqn >> 16, ep->freqn & 0xffff);
+-		f = ep->freqn;
++		/*
++		 * Bursts of implausible values are short.  A long run of
++		 * them means the format was detected from a bogus value:
++		 * detect it again.
++		 */
++		if (++ep->fb_rejects >= 256) {
++			ep->fb_rejects = 0;
++			ep->freqshift = INT_MIN;
++		}
++		return;
+ 	}
+ 
+ 	if (likely(f >= ep->freqn - ep->freqn / 8 && f <= ep->freqmax)) {
+@@ -1932,6 +1944,8 @@ static void snd_usb_handle_sync_urb(struct snd_usb_endpoint *ep,
+ 		 * If the frequency looks valid, set it.
+ 		 * This value is referred to in prepare_playback_urb().
+ 		 */
++		ep->fb_rejects = 0;
++		ep->freqshift = shift;
+ 		guard(spinlock_irqsave)(&ep->lock);
+ 		ep->freqm = f;
+ 	} else {
+diff --git a/sound/usb/quirks.c b/sound/usb/quirks.c
+index 0b325ea56..b7f02940d 100644
+--- a/sound/usb/quirks.c
++++ b/sound/usb/quirks.c
+@@ -2209,10 +2209,15 @@ void snd_usb_endpoint_start_quirk(struct snd_usb_endpoint *ep)
+ 	/*
+ 	 * Mayflower ARC AMP DAC (MAG Technology USB front-end): the
+ 	 * feedback can get stuck at nominal+1 sample per frame, causing
+-	 * pops every 1-2 sec until stream restart.  Snap implausible
+-	 * feedback to nominal.
++	 * pops every 1-2 sec until stream restart.  Ignore implausible
++	 * feedback and keep the last accepted rate.
++	 *
++	 * Topping D90 III Discrete: for ~12 ms after each HID output
++	 * report (its PEQ control), the feedback endpoint returns values
++	 * with a zero integer part, e.g. 0x0.d15b instead of 0x6.0000.
+ 	 */
+-	if (ep->chip->usb_id == USB_ID(0x0493, 0x4170) &&
++	if ((ep->chip->usb_id == USB_ID(0x0493, 0x4170) ||
++	     ep->chip->usb_id == USB_ID(0x152a, 0x8750)) &&
+ 	    ep->type == SND_USB_ENDPOINT_TYPE_SYNC)
+ 		ep->snap_fb_quirk = 1;
+ }
