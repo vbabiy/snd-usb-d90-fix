@@ -1,7 +1,7 @@
 # snd-usb-audio fix for the Topping D90 III Discrete (152a:8750)
 
 If your D90 III clicks or crackles on Linux whenever its PEQ changes (from
-[topping-peq-linux](https://github.com/vbabiy/topping-peq-linux) or anything else that writes to its HID
+[HardEQ](https://github.com/vbabiy/hardeq) or anything else that writes to its HID
 interface), this is why, and this is the fix. It is on its way upstream; until it lands, the DKMS package below
 replaces `snd-usb-audio` on 7.4 kernels.
 
